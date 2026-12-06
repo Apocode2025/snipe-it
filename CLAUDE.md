@@ -1,3 +1,144 @@
+# CLAUDE.md – Snipe-IT (Apotheken-Fork)
+
+> Dieser Abschnitt ist fork-spezifisch und steht bewusst **oberhalb** von `<laravel-boost-guidelines>`:
+> `php artisan boost:update` erzeugt nur den Block zwischen den Tags neu. Bei Widersprüchen gelten die
+> **Datenschutz-Regeln** unten vorrangig.
+
+## Zweck
+
+Öffentlicher Fork von Snipe-IT (Open-Source-Asset-/Lizenzverwaltung, AGPLv3), der intern in einer
+Apotheke für IT-Inventar eingesetzt werden soll. Datenschutz (DSGVO, Umfeld mit Gesundheitsdaten) hat
+oberste Priorität. Upstream-Code wird möglichst nicht verändert, Anpassungen laufen über `.env` und
+Admin-Einstellungen.
+
+## Stack
+
+- PHP `^8.2` (keine 8.3+-Syntax, siehe `.ai/rules/php-version.md`), Laravel 12 in Laravel-10-Struktur,
+  Livewire 4 für einzelne Widgets, Blade + AdminLTE 2 / Bootstrap 3.
+- Frontend: Laravel Mix (webpack), **kein Vite**: `npm run dev` / `npm run watch` / `npm run prod`.
+- DB: MySQL/MariaDB in Produktion; Tests laufen auch mit SQLite. PHPUnit 11 + ParaTest.
+- Benötigte PHP-Extensions u. a.: `bcmath`, `ldap`, `gd`, `intl`, `mbstring`, `pdo_sqlite`/`pdo_mysql`, `zip`, `sodium`.
+
+## Build & Tests (im Cloud-Container verifiziert)
+
+```bash
+# Fehlende Extensions (Ubuntu, PHP 8.3)
+apt-get update -q && apt-get install -y php8.3-bcmath php8.3-ldap
+
+# Abhängigkeiten. Hinter dem Agent-Proxy ist api.github.com gesperrt → --prefer-source (git clone).
+# phpstan/phpstan hat nur ein Zip-Dist; dafür vorher den Composer-Cache befüllen (siehe Environment-Setup-Script).
+COMPOSER_ALLOW_SUPERUSER=1 composer install --no-interaction --no-scripts --no-progress --prefer-source
+
+# Test-Umgebung wie in .github/workflows/tests-sqlite.yml
+cp .env.testing.example .env && cp .env.testing.example .env.testing
+touch database/database.sqlite
+php artisan key:generate && php artisan passport:keys
+chmod 600 storage/oauth-private.key storage/oauth-public.key
+
+# Schnelle Teilmenge (~1,5 min, 811 Tests)
+DB_CONNECTION=sqlite php artisan test --testsuite=Unit
+# Einzelne Datei / komplette Suite (~7400 Tests, dauert deutlich länger)
+DB_CONNECTION=sqlite php artisan test tests/Feature/Users
+DB_CONNECTION=sqlite php artisan test --parallel
+```
+
+- Formatierung nach PHP-Änderungen: `vendor/bin/pint --dirty --format agent`.
+- Statische Analyse: `composer analyse:phpstan`.
+- Nach Config-/Routen-Änderungen: `php artisan optimize:clear`.
+
+## Code-Konventionen (Kurzfassung)
+
+- Vor dem Bearbeiten `.ai/rules/index.md` lesen und die passenden Regel-Dateien befolgen.
+- Web-Controller in `app/Http/Controllers/`, API in `app/Http/Controllers/Api/` immer über Transformer
+  (`app/Http/Transformers/`); Autorisierung ausschließlich über Policies; jede UI-Route mit Breadcrumb.
+- Bestehende Struktur und Namenskonventionen der Nachbardateien übernehmen; keine neuen Abhängigkeiten
+  ohne Freigabe; Tests für Verhaltensänderungen (Factories, keine echten Daten).
+
+## Datenschutz-Regeln (verbindlich)
+
+### Harte Regeln
+
+1. **Niemals echte Personen-, Patienten-, Kunden- oder Mitarbeiterdaten** anlegen, importieren, in Tests,
+   Fixtures, Seeds, Screenshots, Logs, Issues oder Commits verwenden. Nur synthetische Testdaten
+   (Factories/Faker, `example.com`/`example.org`, RFC-5737-IPs wie `192.0.2.x`).
+2. **Keine Secrets** (Passwörter, Tokens, API-Keys, `APP_KEY`, OAuth-/LDAP-/SMTP-Zugangsdaten, private
+   Schlüssel) und **keine echten Hostnamen/IP-Adressen** der Apotheke ins Repo. Werte gehören in eine
+   lokale `.env` (ist in `.gitignore`).
+3. **Keine Issues, PRs oder Kommentare im Upstream-Projekt** (`grokability/snipe-it`). PRs nur an den Fork:
+   immer `--repo Apocode2025/snipe-it --base master` angeben (ohne `--repo` zielt `gh` bei Forks auf Upstream).
+4. **Nicht direkt auf `master` pushen**; Arbeit auf Feature-Branches (z. B. `claude/...`).
+5. Keine Datenbank-Dumps, Backups, Exporte (CSV/XLSX), Uploads, Logs oder `storage/`-Inhalte committen.
+6. Keine Telemetrie, Tracking, externen CDNs/Fonts oder neue Outbound-Verbindungen einbauen.
+
+### Repo-spezifisch
+
+- Der Secret-Scan `.github/workflows/secret-scan.yml` (gitleaks) läuft bei jedem Push/PR über die neuen
+  Commits. Ein Fund wird nicht per Allowlist „weggeklickt“, sondern das Secret entfernt **und rotiert**.
+- In versionierten Test-Templates (`.env.testing.example`, `.env.tests`, `.env.unit-tests`,
+  `.env.dusk.example`) stehen öffentlich bekannte Test-`APP_KEY`s – **nie** in Produktion verwenden.
+- `.env.docker` / `.env.dev.docker` enthalten das Standard-DB-Passwort `changeme1234`; Ansible/Vagrant
+  nutzt `vagrant`; `UserFactory` setzt für alle Testnutzer `password`; `SettingsSeeder` aktiviert LDAP
+  gegen den öffentlichen Testserver `ldap.forumsys.com`. **Nur Entwicklung** – `db:seed` nie in Produktion.
+- Produktion: `composer install --no-dev` (Debugbar, Telescope, Boost, Ignition-Extras bleiben draußen).
+- Bei SQLite-Tests entsteht `database/database.sqlite`; ignoriert, aber nie mit echten Daten befüllen.
+
+### Externe Verbindungen („Nach-Hause-Telefonieren“) – Befund & Abschalten
+
+Es gibt **keinen** Update-Check, **keine** Telemetrie und **kein** Analytics; Assets und Fonts werden lokal
+ausgeliefert. Externe Verbindungen entstehen nur durch optionale Integrationen oder den Browser:
+
+| Quelle | Standard | Abschalten |
+| --- | --- | --- |
+| Gravatar über `UserPresenter` (MD5 der E-Mail an gravatar.com) | aus, solange `default_avatar` gesetzt ist; `load_remote=1` | Admin → Einstellungen → Branding: „Remote-Avatare laden“ aus (`load_remote=0`), Standard-Avatar gesetzt lassen |
+| Gravatar-Vorschau auf der Profilseite (`resources/views/account/profile.blade.php`) | **immer an**, wenn kein Avatar hochgeladen ist (lädt `secure.gravatar.com`, ignoriert `load_remote`) | nur per Code-Änderung oder Sperre von `*.gravatar.com` an Proxy/Firewall; Workaround: Avatar hochladen |
+| Google Static Maps im Info-Panel (Standortadressen an Google) | aus | `GOOGLE_MAPS_API` leer lassen |
+| Google-Login-Avatare (URL von Google) | aus | Google-Login nicht aktivieren |
+| Rollbar-Fehlerberichte | aus | `ROLLBAR_TOKEN` nicht setzen |
+| Log-Versand Slack / Papertrail | aus | `LOG_CHANNEL` nicht auf `slack`/`papertrail`; `LOG_SLACK_WEBHOOK_URL`, `PAPERTRAIL_URL` leer |
+| Ignition „Share to Flare“ | nur bei `APP_DEBUG=true` | `APP_DEBUG=false` |
+| Webhooks (Slack/Teams/Google Chat/generisch) – senden Asset- und Personennamen | aus | Admin → Integrationen leer lassen |
+| Sync-Adapter/MDM (Intune, Jamf, Google Workspace …), AppleDB-Bilder (`api.appledb.dev`) | aus | nicht konfigurieren; `pull_model_images` aus |
+| Google OAuth, SAML, LDAP, OIDC-API, Remote-User-Login | aus | nur gezielt aktivieren |
+| Mail: `.env.example` nennt Amazon SES (US-Region) als Beispiel | – | eigenen/EU-Mailserver in `MAIL_HOST` eintragen |
+| S3 für Uploads/Backups, Pusher/Broadcast | aus (`local`, `null`) | so lassen |
+| Footer-Links (GitHub, Discord, snipeitapp.com …) | an (nur Links, keine Requests) | Admin → Einstellungen: `support_footer`/`version_footer` auf aus/nur Admin |
+
+Hinweis: Die CSP (`app/Http/Middleware/SecurityHeaders.php`) erlaubt `gravatar.com` und Google-Maps-Hosts
+fest im Code; das ist nur per Code-Änderung einschränkbar.
+
+### Datenschutzrelevante Defaults – empfohlene `.env` für den Betrieb
+
+```dotenv
+APP_DEBUG=false                 # Default false – nie in Produktion aktivieren (zeigt Daten, deaktiviert CSP)
+APP_FORCE_TLS=true              # Default false
+SECURE_COOKIES=true             # Default false
+ENABLE_HSTS=true                # Default false
+ENCRYPT=true                    # Session-Verschlüsselung, Default false
+SESSION_LIFETIME=480            # Default 12000 Minuten (~8 Tage)
+EXPIRE_ON_CLOSE=true            # Default false
+API_TOKEN_EXPIRATION_YEARS=1    # Default 15
+CORS_ALLOWED_ORIGINS=https://<interner-host>   # Default null => "*" für api/*, oauth/*, mcp/*
+LOG_LEVEL=warning               # nicht debug
+BACKUP_ENV=false                # Default true: Backup-ZIP enthält sonst .env mit allen Passwörtern
+APP_TRUSTED_PROXIES=<eigener-reverse-proxy>    # Beispielwerte ersetzen, sonst falsche IPs in Logs
+```
+
+Weitere Punkte (nur dokumentiert, kein Upstream-Umbau):
+
+- **Login-Protokoll**: `login_attempts` speichert Benutzername, IP und User-Agent jedes Logins, ohne
+  automatische Löschfrist → per Cron `php artisan snipeit:purge-logins` (leert die Tabelle) gemäß Löschkonzept.
+- **Aktivitätslog**: `action_logs` speichert IP und User-Agent, kein zeitbasiertes Löschen; Exporte enthalten
+  diese Felder. Aufbewahrung im Verarbeitungsverzeichnis festlegen.
+- **LDAP-Log** `storage/logs/ldap.log` ist fest auf `debug` und wird nicht rotiert (enthält DNs/Benutzernamen)
+  → per logrotate begrenzen oder `LDAP_LOG_PATH=/dev/null`.
+- **Backups** (`snipeit:backup`, wöchentlich via Scheduler) enthalten DB-Dump, Uploads (Signaturen, EULAs),
+  OAuth-Schlüssel und ggf. `.env`, **unverschlüsselt** → verschlüsselt und zugriffsbeschränkt ablegen.
+- **Passwortrichtlinie**: Mindestlänge im Setup 10, keine Komplexitäts-/„häufige Passwörter“-Prüfung, 2FA
+  nicht erzwungen → in Admin → Sicherheit verschärfen und 2FA erzwingen.
+- **Setup-Assistent**: Option „Zugangsdaten per E-Mail senden“ verschickt das Admin-Passwort im Klartext – nicht nutzen.
+- **Löschen**: `snipeit:purge` entfernt soft-gelöschte Datensätze endgültig; `snipeit:purge-eula-pdfs
+  --older-than-days=N` alte Signaturen/EULAs. UI-Purge nur mit `ALLOW_DATA_PURGE=true`.
+
 <laravel-boost-guidelines>
 === .ai/snipe-it-architecture rules ===
 

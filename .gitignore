@@ -96,3 +96,59 @@ storage/ldap_client_tls.key
 boost.json
 opencode.json
 /.ai/mcp
+
+# ------------------------------------------------------------------
+# Apotheken-Fork: Datenschutz & Secrets (DSGVO)
+# Bereits versionierte Dateien bleiben unberührt; diese Regeln
+# verhindern nur, dass neue sensible Dateien versehentlich landen.
+# ------------------------------------------------------------------
+# Umgebungsdateien mit echten Werten (Beispiel-/Test-Templates sind versioniert)
+.env.local
+.env.*.local
+.env.production
+.env.prod
+.env.backup
+.env.bak
+*.env.bak
+
+# Schlüssel, Zertifikate, Keystores
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.kdbx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+
+# Datenbank-Dumps und Backups (Test-Fixtures unter tests/ bleiben erlaubt)
+*.sql
+*.sql.gz
+*.sql.zip
+*.dump
+*.bak
+/storage/app/backups/**/*.zip
+!/tests/**/*.sql
+
+# Lokale Datenbanken (Test-Fixtures unter tests/ bleiben erlaubt)
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.db
+!/tests/**/*.sqlite
+
+# Hochgeladene Dateien (Signaturen, EULAs, Belege, Avatare ...)
+/storage/private_uploads/**/*.*
+!/storage/private_uploads/**/.gitignore
+!/storage/private_uploads/**/.gitkeep
+/public/uploads/**/*.*
+!/public/uploads/**/.gitignore
+!/public/uploads/**/.gitkeep
+
+# Exporte/Importe mit Personenbezug im Projekt-Root
+/*.csv
+/*.xls
+/*.xlsx
+/*.ldif
+/exports/
